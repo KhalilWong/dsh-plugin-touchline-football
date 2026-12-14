@@ -2,9 +2,16 @@
 
 **在 DeepSeek Harness（DSH）中查看足球比分、比赛事件和 2D 球场，支持本地追踪回放。**
 
-[下载 1.0.0](https://github.com/KhalilWong/dsh-plugin-touchline-football/releases/tag/v1.0.0) · [配置说明](plugin/README.md) · [反馈问题](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues) · [更新记录](CHANGELOG.md)
+[市场安装](#安装) · [下载 1.0.0](https://github.com/KhalilWong/dsh-plugin-touchline-football/releases/tag/v1.0.0) · [配置说明](plugin/README.md) · [报告问题](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues/new?template=bug_report.yml) · [建议功能](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues/new?template=feature_request.yml) · [更新记录](CHANGELOG.md)
 
-> 直播球场根据阵型和事件推演，不是真实连续球员追踪。公开数据可能延迟或缺失，5 秒轮询目标不代表比赛现场到界面的总延迟。
+<p align="center">
+  <img src="plugin/previews/live.png" width="41%" alt="直播小窗，第 32 分钟大田韩亚市民 1–0 北京国安，下方显示第 25 分钟的进球">
+  <img src="plugin/previews/demo.gif" width="56%" alt="合成回放动图，展示球员跑位、足球移动和播放进度">
+</p>
+
+**直播小窗**用 ESPN 公开比赛样本重现了 2026 年 11 月 24 日大田韩亚市民对北京国安的第 32 分钟。比分和进球来自比赛记录，球场位置根据阵型和事件推演。公开数据可能延迟或缺失。
+
+**回放动图**截取自插件内置合成演示的前 8 秒。点击比分胶囊中的「播放合成演示」即可体验完整的 30 秒。[查看回放静图](plugin/previews/replay.png)
 
 ## 能做什么
 
@@ -78,7 +85,9 @@ npm run release:prepare # 生成安装包、源码归档、清单与校验文件
 
 ## 贡献与许可
 
-欢迎通过 [Issues](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues) 反馈问题，提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。报告问题时请移除账号、聊天内容、本机路径及其他私人信息。
+先[查看已有反馈](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues)，也可以直接[报告问题](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues/new?template=bug_report.yml)或[建议功能](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues/new?template=feature_request.yml)。贡献代码请阅读[贡献指南](CONTRIBUTING.md)。
+
+**反馈公开可见。** 直播问题可注明对阵双方和比赛分钟，回放问题可注明播放时间。无需上传日志或回放文件。如需配图，请仅截取插件小窗，遮住账号、聊天内容、本机路径和凭据。
 
 代码采用 [MIT](LICENSE) 许可。第三方赛事数据适用其自身条款，不在 MIT 授权范围内。发布包不含赛事数据、下载样本或队徽文件。发布流程见[发布指南](docs/releasing.md)。
 

@@ -1,0 +1,39 @@
+name: 报告问题
+description: 反馈比分、球场、回放或安装等使用问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **提交后公开可见。** 无需截图或日志。若配图，请仅截取插件小窗并遮住私人信息。
+        请勿提交账号、验证码、二维码、令牌、聊天内容、本机路径、完整日志或回放文件。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 在哪里遇到了问题？
+      options:
+        - 直播比分、事件或同步
+        - 直播球场与球员跑位
+        - 回放或合成演示
+        - 市场安装、升级或启停
+        - 小窗、比分胶囊或快捷键
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 你做了什么？实际结果和预期有什么差别？
+      placeholder: 例如，从回放切回直播后，比分已更新，但球场还显示回放队伍。希望两处一起切换。
+    validations:
+      required: true
+  - type: input
+    id: moment
+    attributes:
+      label: 比赛或回放时间（选填）
+      description: 直播可写公开的对阵双方和比赛分钟。回放可写播放时间，并注明是否使用合成演示。
+  - type: input
+    id: environment
+    attributes:
+      label: 使用环境（选填）
+      description: 填写已知的操作系统、DSH 和插件版本、安装方式即可。
+      placeholder: Windows，DSH 0.2.3-alpha.2，Touchline 1.0.0，市场安装

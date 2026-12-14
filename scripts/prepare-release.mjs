@@ -33,6 +33,11 @@ const roots = ['.github', 'docs', 'plugin', 'public', 'scripts', 'server', 'src'
 const files = ['.gitignore', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE',
   'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'index.html'];
 const generated = new Set(['plugin/client.js', 'public/replay.js']);
+// The market reads this ordered list from GitHub. Only reviewed previews belong in the source archive.
+const previews = ['previews/live.png', 'previews/demo.gif', 'previews/replay.png'];
+assert.deepEqual(JSON.parse(readFileSync(join(root, 'plugin/screenshots.json'), 'utf8')), previews,
+  'Review market screenshots before changing the source allowlist');
+const previewFiles = previews.map(file => `plugin/${file}`);
 const extensions = /\.(?:md|mjs|js|mts|ts|tsx|css|html|json|yml|yaml|svg)$/;
 function visit(dir) {
   for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
@@ -41,7 +46,7 @@ function visit(dir) {
     if (entry.isDirectory()) {
       assert.ok(!/^(?:node_modules|data|tmp|dist|\.git|\.codex|\.agents)$/.test(entry.name), `Unexpected source directory: ${file}`);
       visit(file);
-    } else if (!generated.has(file) && (extensions.test(file) || entry.name === 'LICENSE')) {
+    } else if (!generated.has(file) && (extensions.test(file) || entry.name === 'LICENSE' || previewFiles.includes(file))) {
       assert.ok(!entry.name.startsWith('.env'), `Environment file excluded: ${file}`);
       files.push(file);
     }
@@ -57,7 +62,7 @@ const manifest = files.map(file => {
   assert.ok(!sensitive.test(data.toString('utf8')), `Potential credential; review ${file}`);
   return { path: file, bytes: data.length, sha256: hash(data) };
 });
-for (const file of ['plugin/src/skin.tsx', 'plugin/src/skin.css', 'src/lib/engine.ts', 'plugin/build.mjs', 'package-lock.json']) {
+for (const file of ['plugin/src/skin.tsx', 'plugin/src/skin.css', 'src/lib/engine.ts', 'plugin/build.mjs', 'package-lock.json', ...previewFiles]) {
   assert.ok(files.includes(file), `Missing build source: ${file}`);
 }
 mkdirSync(join(root, 'tmp'), { recursive: true });

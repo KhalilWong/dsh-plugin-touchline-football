@@ -1,6 +1,14 @@
 # Touchline Football — DSH 足球悬浮插件
 
-MIT 开源插件。为 DeepSeek Harness 提供可拖动的 2D 比赛小窗、比分胶囊、关键事件记录和本地逐帧回放。本项目以 DSH 插件为唯一正式交付物。仓库保留本地调试页面，供开发者验证渲染与数据，不提供独立网页版产品支持。
+为 DeepSeek Harness 提供可拖动的 2D 比赛小窗、比分胶囊、关键事件记录和本地逐帧回放。
+
+[直播小窗截图](https://github.com/KhalilWong/dsh-plugin-touchline-football/blob/main/plugin/previews/live.png) · [8 秒回放动图](https://github.com/KhalilWong/dsh-plugin-touchline-football/blob/main/plugin/previews/demo.gif) · [回放静图](https://github.com/KhalilWong/dsh-plugin-touchline-football/blob/main/plugin/previews/replay.png)
+
+直播截图使用大田韩亚市民对北京国安的历史比赛样本，位置由阵型和事件推演。动图和回放静图来自内置合成演示，点击比分胶囊里的「播放合成演示」即可体验。
+
+[报告问题](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues/new?template=bug_report.yml) · [建议功能](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues/new?template=feature_request.yml) · [查看已有反馈](https://github.com/KhalilWong/dsh-plugin-touchline-football/issues)
+
+GitHub 反馈公开可见。请勿上传完整日志、会话或回放文件。配图只截插件小窗，先遮住账号、路径和凭据。
 
 ## 宿主要求
 

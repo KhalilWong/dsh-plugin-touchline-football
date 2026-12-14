@@ -1,0 +1,21 @@
+name: 建议功能
+description: 分享你的看球场景和希望改进的体验
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **提交后公开可见。** 文字描述即可。请勿附上个人信息、账号凭据、聊天内容、日志或回放文件。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 在什么场景下遇到了不便？
+      placeholder: 例如，同时有几场直播时，每次切换都要在很长的列表里找球队。
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 希望插件怎样改进？
+      placeholder: 例如，希望能把关注的球队置顶，下次打开就能看到。
+    validations:
+      required: true

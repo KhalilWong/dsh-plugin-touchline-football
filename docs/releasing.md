@@ -12,7 +12,7 @@ npm run check:replay
 npm run release:prepare
 ```
 
-`release:prepare` 执行类型检查、单元测试、构建和打包，在 `dist/` 生成安装包、源码归档、文件清单和 SHA256 校验文件，不执行上传。源码白名单排除本机数据、会话、日志、截图、环境配置、依赖和生成的客户端文件。源码归档解压后运行 `npm ci` 和 `npm run plugin:pack` 可重建。
+`release:prepare` 执行类型检查、单元测试、构建和打包，在 `dist/` 生成安装包、源码归档、文件清单和 SHA256 校验文件，不执行上传。源码白名单排除本机数据、会话、日志、桌面截图、环境配置、依赖和生成的客户端文件。源码归档解压后运行 `npm ci` 和 `npm run plugin:pack` 可重建。
 
 ## GitHub 发布
 
@@ -25,6 +25,8 @@ npm run release:prepare
 根开发包保留 `private: true`。插件包允许 npm 发布，只发布经过检查的 `dist/dsh-plugin-touchline-<version>.tgz`，不要发布或直接安装工作区根目录；正式插件位于 `plugin/`。
 
 ## DSH Market 收录
+
+市场从仓库的 [plugin/screenshots.json](../plugin/screenshots.json) 按顺序读取预览图，路径相对于 `plugin/`。替换前检查画面和元数据，更新 README 并核对 [打包脚本](../scripts/prepare-release.mjs) 的预览文件白名单。预览图只放入源码归档，安装包不包含图片或清单。推送后检查公开链接，等市场重新构建后再核对展示效果。
 
 按[官方贡献指南](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md)，向 `awesome-dsh-plugin/awesome-dsh-plugin` 提交单个 YAML 文件，而非向市场应用仓库提交。仓库须创建满 1 天，CI 通过后仍需维护者审核。合并并同步前不能称为已上架。
 
