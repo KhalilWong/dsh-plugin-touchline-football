@@ -34,9 +34,15 @@ const browser = await chromium.launch({ executablePath: process.env.EDGE_PATH ||
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors=[]; page.on('pageerror', e=>errors.push(e.message));
-  let liveMatch=null, matchRequests=0, localFiles=false;
-  await page.route('http://touchline.test/**', route => {
-    const pathname=new URL(route.request().url()).pathname;
+  let liveMatch=null, matchRequests=0, localFiles=false, releasePlays;
+  await page.route('http://touchline.test/**', async route => {
+    const {pathname,searchParams}=new URL(route.request().url());
+    if (searchParams.get('part')==='plays') {
+      matchRequests++;
+      if (liveMatch.splitPlays && !releasePlays) await new Promise(resolve=>{releasePlays=resolve;});
+      return route.fulfill({json:{id:liveMatch.id,revision:'v1',offset:0,count:1,fetchedAt:new Date().toISOString(),
+        plays:[{id:'p',order:0,type:'pass',totalClock:45,period:1,displayClock:"1'",x:50,y:50,x2:65,y2:30}]}});
+    }
     const data=pathname.endsWith('/health')?{capabilities:{coordinates:true}}:
       pathname.endsWith('/replays')?{replays:localFiles?[{id:'demo',title:replay.title,duration:60,fps:10}]:[]}:
       pathname.endsWith('/replay')?replay:
@@ -107,6 +113,32 @@ try {
   await page.locator('.tl-window .tl-vs').waitFor({state:'visible'});
   await page.waitForFunction(()=>!document.querySelector('.tl-window .tl-replay-title'));
   assert.ok(matchRequests>requestsAtReplay,'returning to live must resume match fetching');
+  // Hold the first event batch until a new score is visible in both surfaces.
+  liveMatch.splitPlays=true;
+  liveMatch.home.score=3;
+  liveMatch.away.score=1;
+  const panel=page.locator('.tl-window');
+  const requestedPlays=page.waitForRequest(r=>r.url().includes('part=plays'));
+  await panel.getByTitle('切换直播 / 回放').click();
+  await panel.getByRole('menuitemradio').click();
+  await page.waitForFunction(()=>document.querySelector('.tl-vs b')?.textContent==='3–1' &&
+    document.querySelector('.tl-pill .tl-score')?.textContent==='3–1');
+  await page.waitForFunction(()=>document.querySelector('.tl-live-quality')?.textContent.includes('等待本节位置'));
+  await requestedPlays;
+  assert.ok(releasePlays);
+  releasePlays();
+  await page.waitForFunction(()=>document.querySelector('.tl-live-quality')?.textContent.includes('最近位置'));
+  await panel.getByTitle('切换直播 / 回放').click();
+  const delay=panel.getByLabel('直播延时');
+  await delay.selectOption('15');
+  await panel.getByText('缓冲中',{exact:true}).waitFor();
+  assert.equal(await panel.locator('.tl-vs b').innerText(),'–');
+  assert.equal(await page.locator('.tl-pill .tl-score').innerText(),'–');
+  assert.equal(await panel.locator('.tl-item__row b').first().innerText(),'VS');
+  await page.waitForFunction(()=>document.querySelector('.tl-vs b')?.textContent==='3–1' &&
+    document.querySelector('.tl-pill .tl-score')?.textContent==='3–1');
+  await delay.selectOption('0');
+  await page.waitForFunction(()=>document.querySelector('.tl-live-quality')?.textContent.includes('最近位置'));
   assert.deepEqual(errors,[]);
   console.log('PASS: empty live -> animated replay; boss hide/restore and held key; unmount/remount; synthetic live -> replay -> live; no page errors');
 } finally {await browser.close();}

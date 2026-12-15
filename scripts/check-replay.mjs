@@ -1,8 +1,18 @@
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {resolve} from 'node:path';
 import {build} from 'esbuild';
 import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
+// Optionally measure the previous local source staging with the same harness.
+const baseline=process.argv[2]==='--baseline' && process.argv[3];
+const sourceRoot=baseline?resolve(baseline):process.cwd();
+if(baseline) {
+ const manifest=JSON.parse(readFileSync('dist/source-manifest-1.3.0.json','utf8'));
+ for(const file of manifest.files) {
+   assert.equal(createHash('sha256').update(readFileSync(resolve(sourceRoot,file.path))).digest('hex'),file.sha256,file.path);
+ }
+}
 const path=process.env.REPLAY_FILE||'data/replay/metrica-sample-1-full.json';
 const replay=JSON.parse(readFileSync(path,'utf8'));
 const ending=`${Math.floor(replay.duration/60)}:${String(Math.floor(replay.duration%60)).padStart(2,'0')}`;
@@ -13,7 +23,9 @@ import {apply,playback} from './plugin/src/skin';
 import {frameAt} from './src/replay/format';
 import {MatchEngine} from './src/lib/engine';
 const draw = MatchEngine.prototype.draw;
+window.draws=0;
 MatchEngine.prototype.draw = function(...args) {
+  window.draws++;
   draw.apply(this,args);
   if (this.tracking && !window.firstFrameAt) window.firstFrameAt = performance.now();
 };
@@ -23,7 +35,7 @@ document.addEventListener('click', e => {
 window.visiblePlayers=()=>frameAt(playback.file,playback.index).players.filter(p=>p.visible).map(p=>p.id);
 window.inspectReplay=()=>({seconds:playback.index/(playback.file?.fps||1),now:performance.now(),playing:playback.playing});
 window.nearEnd=()=>{playback.index=playback.file.duration*playback.file.fps-2;};
-apply({slots:{inject:(_,fn)=>fn(),register:(meta,Component)=>{const el=document.createElement('div');document.body.append(el);if(meta.name==='conversation.composer.dock')el.style.cssText='position:fixed;bottom:20px;right:20px';createRoot(el).render(React.createElement(Component));return ()=>el.remove();}},effect:fn=>fn()});`,resolveDir:process.cwd(),loader:'tsx'},
+apply({slots:{inject:(_,fn)=>fn(),register:(meta,Component)=>{const el=document.createElement('div');document.body.append(el);if(meta.name==='conversation.composer.dock')el.style.cssText='position:fixed;bottom:20px;right:20px';createRoot(el).render(React.createElement(Component));return ()=>el.remove();}},effect:fn=>fn()});`,resolveDir:sourceRoot,loader:'tsx'},
  bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',loader:{'.css':'text'},define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'test-observation',setup(b){b.onLoad({filter:/plugin[\\/]src[\\/]skin\.tsx$/},a=>({contents:readFileSync(a.path,'utf8')+'\nexport {playback};',loader:'tsx'}));}}]});
 const browser=await chromium.launch({executablePath:process.env.EDGE_PATH||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
@@ -57,10 +69,24 @@ try{
  assert.ok(drift<.15,`wall-clock drift ${drift}`);
  assert.notEqual(await canvas.evaluate(c=>c.toDataURL()),picture);
  await page.getByTitle('播放 / 暂停').click();await page.waitForTimeout(50);
- const paused=await page.evaluate(()=>window.inspectReplay().seconds);await page.waitForTimeout(500);
+ const paused=await page.evaluate(()=>window.inspectReplay().seconds);
+ const draws=()=>page.evaluate(()=>window.draws);
+ const atPause=await draws();
+ await page.waitForTimeout(500);
+ const pausedDraws=(await draws())-atPause;
+ if(!baseline) assert.equal(pausedDraws,0);
  assert.equal(await page.evaluate(()=>window.inspectReplay().seconds),paused);
  await page.getByTitle('播放 / 暂停').click();await page.waitForTimeout(250);
  assert.ok((await page.evaluate(()=>window.inspectReplay().seconds))>paused);
+ await page.keyboard.press('Control+Shift+X');
+ await canvas.waitFor({state:'detached'});
+ const atHide=await draws(), hiddenIndex=await page.evaluate(()=>window.inspectReplay().seconds);
+ await page.waitForTimeout(500);
+ const hiddenDraws=(await draws())-atHide;
+ assert.equal(hiddenDraws,0);
+ assert.equal(await page.evaluate(()=>window.inspectReplay().seconds),hiddenIndex);
+ await page.keyboard.press('Control+Shift+X');
+ await canvas.waitFor();
  mkdirSync('tmp',{recursive:true});await page.screenshot({path:'tmp/metrica-replay.png'});
  await page.getByTitle('播放 / 暂停').click();
  for(const sub of [...(replay.substitutions??[]), ...(replay.substitutions??[]).slice().reverse()]) {
@@ -94,5 +120,6 @@ try{
  assert.ok((await page.evaluate(()=>window.inspectReplay().seconds))<1);
  assert.deepEqual(errors,[]);
  const result={firstFrameMs,heapBefore,heapAfter,source:path,sha256:createHash('sha256').update(readFileSync(path)).digest('hex'),duration:replay.duration,frames:replay.frames.length/((replay.formatVersion>=3?replay.players.length:22)*2+2),wallClockDriftSeconds:drift,pauseResume:true,ending,substitutionsChecked:replay.substitutions?.length??0,secondHalf:second>=0,missingBall:missing>=0,restart:true,pageErrors:errors};
- writeFileSync('tmp/metrica-acceptance.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+ Object.assign(result,{pausedDraws,hiddenDraws});
+ writeFileSync(baseline?'tmp/metrica-baseline.json':'tmp/metrica-acceptance.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }finally{await browser.close();}

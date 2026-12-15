@@ -105,6 +105,70 @@ test('players stay bounded in speed and distance from formation',()=>{
  const e=new MatchEngine(),m=make();m.plays=[play('1',100)];e.setMatch(m);m.plays.push(play('2',200,99,99));e.setMatch(m);
  for(let i=0;i<300;i++) {const old=e.players.map(p=>({...p.pos}));e.tick(1/60);e.players.forEach((p,j)=>{assert.ok(Math.hypot(p.pos.x-old[j].x,p.pos.y-old[j].y)<=.1+1e-8);assert.ok(Math.hypot(p.target.x-p.base.x,p.target.y-p.base.y)<=18.00001);});}
 });
+
+test('live steering limits metric velocity change at both frame rates, including a reversal and a repeated score refresh',()=>{
+  for(const hz of [30,60]) {
+    const m=make(), e=new MatchEngine();
+    m.lineups.away.starters.forEach(p=>p.slotX=100-p.slotX);
+    m.plays=[play('initial',30,20,50)];
+    e.setMatch(m,true);
+    let velocities=e.players.map(()=>[0,0]);
+    for(let frame=0;frame<hz*8;frame++){
+      if(frame===0 || frame===hz || frame===6*hz) {
+        if(frame===0) m.plays.push(play('wide',31,83,8));
+        if(frame===hz) m.plays.push({...play('turn',32,20,86),teamId:'a'});
+        e.setMatch(m,true);
+      }
+      const before=e.players.map(p=>({...p.pos}));
+      e.tick(1/hz);
+      velocities=e.players.map((p,i)=>{
+        const vx=(p.pos.x-before[i].x)*1.05*hz, vy=(p.pos.y-before[i].y)*0.68*hz;
+        assert.ok(Math.hypot(vx,vy)<=5.00001);
+        assert.ok(Math.hypot(vx-velocities[i][0],vy-velocities[i][1])*hz<=5.2001);
+        if(frame>=6*hz) assert.deepEqual({...p.pos},before[i]);
+        return [vx,vy];
+      });
+    }
+  }
+});
+
+test('tactics respond to the active side, wing, penalty area, restart, and transition',()=>{
+  const targets=(x,y,type='pass',side='h',previous)=>{
+    const m=make(),e=new MatchEngine();
+    m.lineups.away.starters.forEach(p=>p.slotX=100-p.slotX);
+    m.plays=[...(previous?[previous]:[]),{...play('target',91,x,y),type,teamId:side,playerName:'',jersey:''}];
+    e.setMatch(m,true);
+    return e.players.map(p=>p.target);
+  };
+  const open=targets(50,50), own=targets(22,50), wide=targets(50,10), box=targets(87,50);
+  assert.ok(own[1].x<open[1].x && open[8].x<box[8].x);
+  assert.ok(wide[6].y<open[6].y);
+  assert.ok(box[0].x>own[0].x && box[11].x>own[11].x);
+  assert.ok(box[11].x>90 && box[0].x<16);
+  assert.ok(targets(50,50,'pass','a')[6].x<open[6].x);
+  assert.ok(targets(50,50,'pass','h',{...play('lost',90),teamId:'a'})[6].x<open[6].x);
+  assert.notEqual(targets(88,5,'corner')[7].y,targets(88,5)[7].y);
+});
+
+test('a change of formation preserves positions, a departed actor cannot take over a namesake',()=>{
+  const e=new MatchEngine(),m=make();
+  m.plays=[{...play('first',20),playerId:'1'}];
+  e.setMatch(m,true);
+  const start=e.players.find(p=>p.id==='3').pos;
+  m.lineups.home.onField=m.lineups.home.starters.filter(p=>p.id!=='1').map(p=>
+    p.id==='3'?{...p,name:'1',jersey:'1',slotX:42}:p);
+  e.setMatch(m,true);
+  assert.equal(e.players.length,21);
+  const updated=e.players.find(p=>p.id==='3');
+  assert.deepEqual(updated.pos,start);
+  assert.equal(updated.base.x,42);
+  assert.equal(e.activePlayer,null);
+  const named=make();
+  named.plays=[{...play('name',40),jersey:'',playerName:'1'}];
+  named.lineups.home.onField=named.lineups.home.starters.filter(p=>p.id!=='1');
+  e.setMatch(named,true);
+  assert.equal(e.activePlayer,null);
+});
 test('no new events means no invented ball rolling or continued player movement',()=>{
  const e=new MatchEngine(),m=make();m.plays=[play('1',100)];e.setMatch(m);advance(e,20);const before=JSON.stringify([e.ball.pos,e.players.map(p=>p.pos)]);advance(e,20);
  assert.equal(JSON.stringify([e.ball.pos,e.players.map(p=>p.pos)]),before);assert.ok(e.sim<102);
@@ -114,6 +178,27 @@ test('duplicate and unordered events do not rewind on repeated polls',()=>{
 });
 test('missing and invalid coordinates never become valid event positions',()=>{
  const e=new MatchEngine(),m=make();m.plays=[play('1',100,null,null),play('2',101,NaN,NaN)];e.setMatch(m);assert.equal(e.track.length,0);
+});
+test('live positioning clears across halves and corrected coordinates fade even with the same ID',()=>{
+  const e=new MatchEngine(),m=make();
+  m.plays=[play('first',2600)];
+  e.setMatch(m);
+  const second={...m,status:{...m.status,period:2}};
+  e.setMatch(second);
+  assert.equal(e.snapshot().lastEvent,null);
+  assert.equal(e.activePlayer,null);
+  assert.equal(e.ball.trail.length,0);
+  const p={...play('second',2710,28,35),period:2,x2:null,y2:null};
+  e.setMatch({...second,plays:[...m.plays,p]});
+  assert.equal(e.ballOpacity,0);
+  advance(e,1);
+  assert.equal(e.ball.pos.x,28);
+  e.setMatch({...second,plays:[...m.plays,{...p,x:85}]});
+  e.tick(1/60);
+  assert.ok(e.ballOpacity<1);
+  assert.equal(e.ball.pos.x,28);
+  advance(e,1);
+  assert.equal(e.ball.pos.x,85);
 });
 test('halftime and stale responses stop the live event cursor',()=>{
  const e=new MatchEngine(),m=make();m.plays=[play('1',100)];m.status.name='STATUS_HALFTIME';e.setMatch(m);advance(e,5);assert.equal(e.sim,100);

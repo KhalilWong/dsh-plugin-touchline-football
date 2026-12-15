@@ -27,15 +27,34 @@ const POSITION_INFO = {
   S: { group: 'fwd', y: 50, advance: 1 },
 };
 
-export function parseFormation(formation) {
+export function parseFormation(formation, count = 10) {
   const numbers = String(formation || '')
     .match(/\d+/g)
     ?.map(Number)
     .filter((n) => n >= 1 && n <= 6);
-  if (numbers && numbers.length >= 2 && numbers.reduce((a, b) => a + b, 0) === 10) {
+  if (numbers && numbers.length >= 2 && numbers.reduce((a, b) => a + b, 0) === count) {
     return numbers;
   }
-  return [4, 3, 3];
+  return count === 10 ? [4, 3, 3] : null;
+}
+
+export const isKeeper = p => /^(g|gk)$/i.test(p.positionAbbr) || /goalkeeper/i.test(p.position);
+
+// Only use a short-handed formation if its row counts match the confirmed XI.
+// Otherwise close the vacant lane within its own line, without changing roles.
+export function afterDismissal(players, formation) {
+  const field = players.filter(p => !isKeeper(p));
+  if (parseFormation(formation, field.length)) return placeLineup(players, formation, field.length);
+  const rows = new Map();
+  for (const p of field) {
+    if (!rows.has(p.lineIndex)) rows.set(p.lineIndex, []);
+    rows.get(p.lineIndex).push(p);
+  }
+  return players.map(p => {
+    if (isKeeper(p)) return p;
+    const line = rows.get(p.lineIndex);
+    return { ...p, slotY: lineYs(line.length)[line.indexOf(p)] };
+  });
 }
 
 function infoFor(player) {
@@ -68,11 +87,11 @@ function byPreference(a, b) {
   return infoFor(a).y - infoFor(b).y || Number(a.formationPlace || 99) - Number(b.formationPlace || 99);
 }
 
-export function placeLineup(players, formation) {
-  const rows = parseFormation(formation);
-  const outfield = players.filter((p) => String(p.positionAbbr || '').toUpperCase() !== 'G' && String(p.positionAbbr || '').toUpperCase() !== 'GK');
+export function placeLineup(players, formation, count = 10) {
+  const rows = parseFormation(formation, count) ?? [4,3,3];
+  const outfield = players.filter(p => !isKeeper(p));
   const keepers = players.filter((p) => !outfield.includes(p));
-  const keeper = keepers[0] || players[0];
+  const keeper = keepers[0];
 
   const groups = { def: [], mid: [], fwd: [] };
   for (const p of outfield) {
@@ -143,6 +162,7 @@ export function placeLineup(players, formation) {
   if (keeper) {
     result.unshift({
       ...keeper,
+      positionAbbr: keeper.positionAbbr || 'GK',
       slotX: 6.5,
       slotY: 50,
       lineIndex: 0,

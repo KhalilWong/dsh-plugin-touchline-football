@@ -43,6 +43,7 @@ export interface ReplayFile {
   frames: Array<number | null>;
   formatVersion?: number;
   periods?: number[];
+  chapters?: {seconds:number;label:string}[];
   substitutions?: Array<{time: number; teamId: string; out: string; in: string; source: string}>;
 }
 
@@ -52,6 +53,48 @@ export function playerCount(replay: ReplayFile): number {
 
 export function frameCount(replay: ReplayFile): number {
   return Math.floor(replay.frames.length / (playerCount(replay) * 2 + 2));
+}
+
+/** Check both imported and host files before changing the active engine. */
+export function validReplay(r: ReplayFile): boolean {
+  const text = (v:unknown) => typeof v==='string' && v.length>0 && v.length<=256;
+  if (!r || ![1,2,3].includes(r.formatVersion ?? 1) || !text(r.title) || !text(r.source) ||
+      !Number.isFinite(r.fps) || r.fps<=0 || r.fps>240 || !Number.isFinite(r.duration) || r.duration<=0 ||
+      typeof r.hasBall!=='boolean' || !Array.isArray(r.teams) || r.teams.length!==2 ||
+      !r.teams.every(t=>text(t?.id) && text(t.name) && text(t.abbr) && typeof t.color==='string' && /^#[\da-f]{6}$/i.test(t.color)) ||
+      r.teams[0].id===r.teams[1].id || !Array.isArray(r.players) || !r.players.length || r.players.length>100 ||
+      r.players.length!==playerCount(r) || !Array.isArray(r.frames) || !r.frames.length ||
+      r.frames.length%(playerCount(r)*2+2) || Math.abs(frameCount(r)-r.duration*r.fps)>1.001) return false;
+  const ids=new Set<string>();
+  for (const p of r.players) {
+    if (!text(p?.id) || ids.has(p.id) || !text(p.name) || typeof p.jersey!=='string' ||
+        !r.teams.some(t=>t.id===p.teamId) || !Number.isFinite(p.activeFrom ?? 0) ||
+        !Number.isFinite(p.activeUntil ?? r.duration) || (p.activeFrom ?? 0)>(p.activeUntil ?? r.duration)) return false;
+    ids.add(p.id);
+  }
+  if (r.periods!=null && (!Array.isArray(r.periods) || r.periods.length!==frameCount(r) ||
+      !r.periods.every(p=>Number.isInteger(p) && p>0))) return false;
+  const time=(v:number)=> Number.isFinite(v) && v>=0 && v<=r.duration;
+  if (r.substitutions!=null && (!Array.isArray(r.substitutions) ||
+      !r.substitutions.every(s=>time(s?.time) && ids.has(s.in) && ids.has(s.out)))) return false;
+  if (r.chapters!=null && (!Array.isArray(r.chapters) || !r.chapters.every(c=>time(c?.seconds) && text(c.label)))) return false;
+  return r.frames.every(v=>v===null || (typeof v==='number' && Number.isFinite(v) && Math.abs(v)<10000));
+}
+
+/** Walk backwards within one appearance, never connect across a tracking gap. */
+export function playerTrail(r:ReplayFile,index:number,slot:number) {
+  const player=r.players[slot], stride=playerCount(r)*2+2;
+  const last=Math.min(Math.floor(index),frameCount(r)-1);
+  const points:{x:number;y:number}[]=[];
+  if (!player || index/r.fps >= (player.activeUntil ?? Infinity)) return points;
+  for(let i=last;i>=0 && i>=index-4*r.fps;i--) {
+    if (r.periods?.[i]!==r.periods?.[last] || i/r.fps<(player.activeFrom ?? 0)) break;
+    const offset=i*stride+slot*2;
+    const x=r.frames[offset], y=r.frames[offset+1];
+    if (x==null || y==null) break;
+    points.push({x,y});
+  }
+  return points.reverse();
 }
 
 /** Sample a fractional frame; never interpolate through missing data or a period boundary. */
@@ -95,6 +138,7 @@ export function advanceReplay(replay: ReplayFile, index: number, elapsedSeconds:
 
 export function replayChapters(replay: ReplayFile) {
   const chapters = [{ seconds: 0, label: '开场' }];
+  chapters.push(...(replay.chapters ?? []));
   replay.periods?.forEach((period, i, periods) => {
     if (i > 0 && period !== periods[i - 1]) chapters.push({ seconds: i / replay.fps, label: `第 ${period} 节开始` });
   });

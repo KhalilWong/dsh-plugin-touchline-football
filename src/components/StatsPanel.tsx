@@ -220,7 +220,7 @@ export function StatsPanel({ match, snapshot, onSeek }: Props) {
                   <Icon name={eventIcon(event)} size={15} />
                 </span>
                 <span className="event-row__body">
-                  <strong>{event.goal ? '进球' : event.red ? '红牌' : event.yellow ? '黄牌' : event.sub ? '换人' : eventVerb(event.type, event.typeText)}</strong>
+                  <strong>{eventVerb(event)}</strong>
                   <em>{event.playerName || event.text || match.league.name}</em>
                   {event.goal && event.scoring && <span className="event-row__score">比分改写</span>}
                 </span>
@@ -258,7 +258,7 @@ export function StatsPanel({ match, snapshot, onSeek }: Props) {
                     </div>
                   </div>
                   <div className="lineup__list">
-                    {lineup.starters.map((player) => (
+                    {(lineup.onField ?? lineup.starters).map((player) => (
                       <div className="lineup__player" key={`${side}-${player.id || player.jersey}`}>
                         <span className="lineup__num" style={{ borderColor: team.color }}>
                           {player.jersey}
@@ -269,6 +269,7 @@ export function StatsPanel({ match, snapshot, onSeek }: Props) {
                     ))}
                   </div>
                   {lineup.synthetic && <span className="lineup__note">阵容未公布 · 展示默认阵型</span>}
+                  {lineup.lineupPending && <span className="lineup__note">阵容待确认</span>}
                 </section>
               );
             })}

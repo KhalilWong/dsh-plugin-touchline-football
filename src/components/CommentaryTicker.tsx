@@ -47,7 +47,7 @@ export function CommentaryTicker({ match, snapshot }: Props) {
         {recentPlays.slice(0, 4).map((play) => (
           <span key={`${play.id}-${play.order}`} className="ticker__event">
             <b>{play.displayClock || `${Math.floor(play.totalClock / 60)}'`}</b>
-            {eventVerb(play.type, play.typeText)}
+            {eventVerb(play)}
           </span>
         ))}
       </div>

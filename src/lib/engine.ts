@@ -6,6 +6,7 @@ import type {
   Play,
   Vec,
 } from '../types';
+import { metres, moveLivePlayers, setLiveTargets } from './motion';
 
 const clamp = (value: number, min = 0, max = 100) => Math.min(max, Math.max(min, value));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -41,9 +42,14 @@ interface BallState {
 
 const HOME_GOAL_X = 4.2;
 const AWAY_GOAL_X = 95.8;
-const isStoppage = (play: Play) => /foul|offside|ball[ -]?out|out of play|injury|yellow[ -]?card|red[ -]?card/i.test(play.type);
+const isStoppage = (play: Play) => play.red || play.yellow || play.foul || play.offside ||
+  /foul|offside|ball[ -]?out|out of play|injury|yellow[ -]?card|red[ -]?card/i.test(play.type);
 const isKickoff = (play: Play) => play.restart === 'kickoff-after-goal' || /kick[ -]?off/i.test(play.type);
 const fadeSeconds = 0.16;
+
+function positionKey(event?: TrackEvent) {
+  return event ? [event.period, event.id, event.t, event.x, event.y, event.x2, event.y2].join(':') : '';
+}
 
 function reportedClock(label: string | undefined, seconds: number) {
   if (label && /^\d/.test(label) && /[1-9]/.test(label)) return label;
@@ -75,6 +81,7 @@ export class MatchEngine {
   playing = false;
   liveDelay = 0;
   private liveEventKey = "";
+  private lastMovementAt = 0;
   private relocating = false;
   private ballOpacity = 1;
   private latestReport: Play | undefined;
@@ -97,11 +104,13 @@ export class MatchEngine {
 
   setMatch(match: MatchResponse, followLive = false) {
     const isNew = !this.match || this.match.id !== match.id;
+    const priorPlayers = this.players;
     const oldMode = this.mode;
     const previousPeriod = this.match?.status.period;
     if (isNew) {
       this.lastLiveClock = '';
       this.finalClock = '';
+      this.players = [];
     }
     const clock = reportedClock(match.status.displayClock, match.status.clock);
     if (match.status.state === 'in' && clock) this.lastLiveClock = clock;
@@ -137,21 +146,26 @@ export class MatchEngine {
         if (!followLive) this.mode = 'replay';
         this.playing = false;
       }
-      const latest = this.track.at(-1);
-      const key = latest ? `${latest.period}:${latest.id}:${latest.t}` : '';
+      const latest = this.livePosition();
+      const key = positionKey(latest);
       if (this.mode === 'live' && key !== this.liveEventKey && latest) {
         // A gap between reported actions has no observed ball trajectory.
         this.relocating = !this.liveEventKey || this.lastEvent?.period !== latest.period ||
           dist(this.ball.pos, { x: latest.x!, y: latest.y! }) > 18;
-        if (!this.liveEventKey) this.ballOpacity = 0;
+        if (!this.liveEventKey || this.lastEvent?.period !== latest.period) this.ballOpacity = 0;
         this.sim = latest.t; // Event cursor is independent of the display clock.
         this.ball.trail = [];
       }
       if (previousPeriod !== match.status.period) this.ball.trail = [];
       this.updateWorld(0, false);
     }
-    const latest = this.track.at(-1);
-    this.liveEventKey = latest ? `${latest.period}:${latest.id}:${latest.t}` : '';
+    const latest = this.livePosition();
+    const key = positionKey(latest);
+    if (isNew || key!==this.liveEventKey || priorPlayers.length!==this.players.length ||
+      this.players.some((p,i)=>p.id!==priorPlayers[i].id || p.base.x!==priorPlayers[i].base.x || p.base.y!==priorPlayers[i].base.y)) {
+      this.lastMovementAt = this.rafClock;
+    }
+    this.liveEventKey = key;
   }
 
   /**
@@ -210,7 +224,7 @@ export class MatchEngine {
       const next = plays[i + 1];
       const gap = next ? Math.max(0, next.totalClock - play.totalClock) : 2;
       const passLike = /pass|cross|throw|clear|aerial|touch|take/i.test(play.type);
-      const shotLike = play.shot || /shot|goal/i.test(play.type);
+      const shotLike = play.shot || play.goal;
       let duration = shotLike ? 0.85 : passLike ? 1.15 : 0.55;
       duration = Math.min(duration, Math.max(0.2, gap * 0.9));
       track.push({ ...play, t: play.totalClock, duration, index: i });
@@ -220,12 +234,13 @@ export class MatchEngine {
 
   private buildPlayers() {
     if (!this.match) return;
-    const previous = new Map(this.players.map((p) => [`${p.side}:${p.id || p.jersey}:${p.name}`, p]));
+    const previous = new Map(this.players.map(p => [p.side+':'+p.id, p]));
     const players: EnginePlayer[] = [];
     for (const side of ['home', 'away'] as const) {
       const team = this.match[side];
       const lineup = this.match.lineups[side];
-      lineup.starters.forEach((player, index) => {
+      const occupants = this.players.filter(p => p.side === side);
+      (lineup.onField ?? lineup.starters).forEach((player, index) => {
         const isKeeper = /^(g|gk)$/i.test(player.positionAbbr);
         const baseX = isKeeper ? (side === 'home' ? HOME_GOAL_X : AWAY_GOAL_X) : side === 'home' ? player.slotX : 100 - player.slotX;
         const baseY = isKeeper ? 50 : player.slotY;
@@ -243,8 +258,11 @@ export class MatchEngine {
           active: false,
           hasBall: false,
         };
-        const old = previous.get(`${side}:${p.id || p.jersey}:${p.name}`);
+        const same = previous.get(side+':'+p.id);
+        const old = same ?? (lineup.onField && occupants.find(q=>q.base.x===baseX && q.base.y===baseY &&
+          !lineup.onField!.some(current=>current.id===q.id)));
         if (old) p.pos = { ...old.pos };
+        if (same?.velocity) p.velocity={...same.velocity};
         players.push(p);
       });
     }
@@ -268,6 +286,13 @@ export class MatchEngine {
     return answer;
   }
 
+  private liveDuration(event: TrackEvent) {
+    if (event.x2 == null || event.y2 == null || !Number.isFinite(event.x2) || !Number.isFinite(event.y2)
+      || isStoppage(event)) return 0;
+    const length = metres({x:event.x!,y:event.y!}, {x:event.x2,y:event.y2});
+    return clamp(length/(event.shot || event.goal ? 22 : 14), 0.3, 2.5);
+  }
+
   private eventBall(event: TrackEvent | undefined, sim: number): Vec {
     if (!event) return { x: 50, y: 50 };
     const start = { x: clamp(event.x ?? 50, 1, 99), y: clamp(event.y ?? 50, 1, 99) };
@@ -275,8 +300,9 @@ export class MatchEngine {
         (this.mode === 'live' && isStoppage(event))) return start;
     const end = { x: clamp(event.x2, 1, 99), y: clamp(event.y2, 1, 99) };
     const local = Math.max(0, sim - event.t);
-    if (local < event.duration) {
-      const t = easeInOut(clamp(local / event.duration, 0, 1));
+    const duration = this.mode==='live' ? this.liveDuration(event) : event.duration;
+    if (local < duration) {
+      const t = this.mode === 'live' ? local/duration : easeInOut(clamp(local / duration, 0, 1));
       return { x: lerp(start.x, end.x, t), y: lerp(start.y, end.y, t) };
     }
     // An event location is not a continuous tracking feed. Never roll beyond
@@ -324,6 +350,14 @@ export class MatchEngine {
         return this.lastLiveClock ? '终场 · 最近 ' + this.lastLiveClock : '终场';
       }
       if (this.match.status.name === 'STATUS_HALFTIME') return '中场';
+      const { status, latestPlay } = this.match;
+      if (status.state === 'in' && (!status.displayClock || status.displayClock === "0'")) {
+        // A split summary can arrive with a zero clock. Never borrow time from
+        // a previous period or overwrite the authoritative summary in memory.
+        const fallback = reportedClock(undefined, status.clock) ||
+          (latestPlay?.period === status.period && reportedClock(latestPlay.displayClock, latestPlay.totalClock));
+        if (fallback) return fallback;
+      }
       return this.match.status.displayClock || `${Math.floor(this.match.status.clock / 60)}'`;
     }
     const minute = Math.floor(this.sim / 60);
@@ -336,6 +370,16 @@ export class MatchEngine {
     if (this.sim < 2700) return '上半场';
     if (this.sim < 5400) return '下半场';
     return '加时';
+  }
+
+  /** Cheap change detector for suspending the render loop after the trails fade. */
+  motionStamp() {
+    let value=this.sim+this.ballOpacity+this.ball.pos.x*3+this.ball.pos.y*7;
+    for(let i=0;i<this.players.length;i++) {
+      const p=this.players[i].pos;
+      value+=p.x*(i+1)+p.y*(i+2);
+    }
+    return value;
   }
 
   tick(dt: number) {
@@ -374,6 +418,7 @@ export class MatchEngine {
           return;
         }
         if (this.relocating && latest) {
+          if (!isStoppage(latest) && !latest.goal) moveLivePlayers(this.players,dt,false,true);
           this.ballOpacity = Math.max(0, this.ballOpacity - dt / fadeSeconds);
           if (this.ballOpacity === 0) {
             this.ball.pos = this.eventBall(latest, latest.t);
@@ -384,7 +429,7 @@ export class MatchEngine {
         }
         this.ballOpacity = Math.min(1, this.ballOpacity + dt / fadeSeconds);
         if (latest && latest.period === this.match.status.period) {
-          this.sim = Math.min(latest.t + latest.duration, this.sim + dt);
+          this.sim = Math.min(latest.t + this.liveDuration(latest), this.sim + dt);
         }
       } else {
         const max = this.maxClock();
@@ -403,12 +448,24 @@ export class MatchEngine {
     return this.match?.status.clock || 0;
   }
 
+  private livePosition() {
+    const latest = this.track.at(-1);
+    return latest?.period === this.match?.status.period ? latest : undefined;
+  }
+
   private updateWorld(dt: number, snap: boolean) {
     if (!this.match) return;
     const index = this.currentTrackIndex();
-    const event = this.mode === 'live' ? this.track.at(-1) : index >= 0 ? this.track[index] : undefined;
+    const event = this.mode === 'live' ? this.livePosition() : index >= 0 ? this.track[index] : undefined;
     this.activeEvent = event || null;
     this.lastEvent = event || null;
+    if (this.mode === 'live' && !event) {
+      this.flash = null;
+      this.activePlayer = null;
+      this.ball.trail = [];
+      for (const player of this.players) player.active = player.hasBall = false;
+      return;
+    }
     this.ball.target = this.eventBall(event, this.sim);
 
     if (snap) {
@@ -423,7 +480,8 @@ export class MatchEngine {
       const dy = this.ball.target.y - this.ball.pos.y;
       const dist = Math.hypot(dx, dy);
       if (dist > 1e-4) {
-        const step = Math.min(dist * k, 24 * dt);
+        const physical = this.mode==='live' ? dist*23*dt/metres(this.ball.pos,this.ball.target) : Infinity;
+        const step = Math.min(dist * k, 24 * dt, physical);
         this.ball.pos.x += (dx / dist) * step;
         this.ball.pos.y += (dy / dist) * step;
       }
@@ -444,6 +502,7 @@ export class MatchEngine {
     if (this.mode === 'live' && event && (isStoppage(event) || event.goal) && !snap) {
       this.activePlayer = null;
       for (const player of this.players) {
+        player.velocity=undefined;
         player.active = false;
         player.hasBall = false;
       }
@@ -452,20 +511,23 @@ export class MatchEngine {
     }
   }
 
-  private findPlayer(teamId: string | null, name: string, jersey: string) {
+  private findPlayer(teamId: string | null, name: string, jersey: string, id?: string) {
     if (!teamId) return null;
-    const n = norm(name);
     const candidates = this.players.filter((p) => p.teamId === teamId);
     if (!candidates.length) return null;
+    if (id) return candidates.find(p=>p.id===id) ?? null;
     if (jersey) {
-      const byJersey = candidates.find((p) => p.jersey === jersey);
-      if (byJersey) return byJersey;
+      const byJersey = candidates.filter((p) => p.jersey === jersey);
+      return byJersey.length===1 ? byJersey[0] : null;
     }
+    const n = norm(name || '');
     if (!n) return null;
-    const exact = candidates.find((p) => norm(p.name) === n);
-    if (exact) return exact;
-    const last = n.split(' ').slice(-1)[0];
-    return candidates.find((p) => norm(p.name).includes(last)) || null;
+    const exact = candidates.filter(p => norm(p.name) === n || norm(p.shortName) === n);
+    if (exact.length) return exact.length===1 ? exact[0] : null;
+    // Partial strings can highlight a namesake after a substitution.
+    if (n.includes(' ')) return null;
+    const surname = candidates.filter(p => norm(p.name).split(' ').at(-1)===n);
+    return surname.length===1 ? surname[0] : null;
   }
 
   private updatePlayers(dt: number, snap: boolean) {
@@ -474,32 +536,36 @@ export class MatchEngine {
     const event = this.activeEvent;
     const live = this.mode === 'live';
     const kickoff = live && this.latestReport && isKickoff(this.latestReport);
-    const actor = event && !kickoff ? this.findPlayer(event.teamId, event.playerName, event.jersey) : null;
+    const actor = event && !kickoff ? this.findPlayer(event.teamId, event.playerName, event.jersey, event.playerId) : null;
+    if (live) {
+      setLiveTargets(this.players,ball,event,this.track.at(-2),actor,!!kickoff);
+      // No fresh observation: coast to a stop, even if a target is still far
+      // away. A score refresh alone must not restart off-ball movement.
+      moveLivePlayers(this.players,dt,snap,!kickoff && this.rafClock-this.lastMovementAt>3.8);
+      this.activePlayer=actor;
+      return;
+    }
     for (const p of this.players) {
       const keeper = /^(g|gk)$/i.test(p.role);
       p.active = p === actor;
       p.hasBall = p === actor && dist(p.pos,ball) < 3;
-      if (kickoff) {
-        const depth = p.side === 'home' ? p.base.x : 100 - p.base.x;
-        const kickoffDepth = keeper ? depth : 4 + depth * 0.45;
-        p.target = { x: p.side === 'home' ? kickoffDepth : 100 - kickoffDepth, y: p.base.y };
-      } else if (keeper) {
+      if (keeper) {
         const goalX = p.side === 'home' ? HOME_GOAL_X : AWAY_GOAL_X;
         p.target = {
           x: goalX + (p.side === 'home' ? 1.2 : -1.2) * ((ball.x - 50) / 50),
           y: clamp(50 + (ball.y - 50) * 0.22, 42, 58),
         };
       } else {
-        const shift = (ball.x - 50) * (live ? 0.12 : 0.23);
+        const shift = (ball.x - 50) * 0.23;
         const compactY = 50 + (p.base.y - 50) * 0.88;
         p.target = {
           x: clamp(p.base.x + shift, 7, 93),
-          y: clamp(compactY + (ball.y - 50) * (live ? 0.05 : 0.1), 6, 94),
+          y: clamp(compactY + (ball.y - 50) * 0.1, 6, 94),
         };
       }
     }
 
-    if (actor && (!live || !/^(g|gk)$/i.test(actor.role))) {
+    if (actor) {
       actor.target.x = lerp(actor.target.x, event?.x ?? ball.x, 0.68);
       actor.target.y = lerp(actor.target.y, event?.y ?? ball.y, 0.68);
       actor.active = true;
@@ -510,8 +576,8 @@ export class MatchEngine {
       p.target.y = clamp(p.target.y, 4, 96);
       // Keep each inferred player near their formation, with a physical speed cap.
       const offset = dist(p.base,p.target);
-      const radius = live ? 10 : 18;
-      if (!kickoff && offset > radius) {
+      const radius = 18;
+      if (offset > radius) {
         p.target.x = p.base.x + (p.target.x-p.base.x)*radius/offset;
         p.target.y = p.base.y + (p.target.y-p.base.y)*radius/offset;
       }
@@ -648,7 +714,7 @@ export class MatchEngine {
     return best;
   }
 
-  draw(ctx: CanvasRenderingContext2D, cssWidth: number, cssHeight: number, options: { showNames: boolean; hoveredId?: string }) {
+  draw(ctx: CanvasRenderingContext2D, cssWidth: number, cssHeight: number, options: { showNames: boolean; hoveredId?: string; review?: boolean; contrast?:boolean; trail?:{x:number;y:number}[] }) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
@@ -659,7 +725,19 @@ export class MatchEngine {
 
     drawAmbient(ctx, v, cssWidth, cssHeight);
     drawPitch(ctx, v);
-    const opacity = !this.tracking && this.mode === 'live' ? this.ballOpacity : 1;
+    if (options.trail?.length) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(v.left,v.top,v.width,v.height);
+      ctx.clip();
+      ctx.beginPath();
+      for (const p of options.trail) ctx.lineTo(px(p.x),py(p.y));
+      ctx.strokeStyle='#fff';
+      ctx.lineWidth=2;
+      ctx.stroke();
+      ctx.restore();
+    }
+    const opacity = !this.tracking && this.mode === 'live' ? (this.activeEvent ? this.ballOpacity : 0) : 1;
     ctx.save();
     ctx.globalAlpha = opacity;
     drawBallTrail(ctx, this.ball.trail, px, py, v);
@@ -681,7 +759,7 @@ export class MatchEngine {
 
     for (const player of this.players) {
       if (this.tracking && this.hiddenTrackingPlayers.has(player.id)) continue;
-      drawPlayer(ctx, player, px, py, v, options.showNames, options.hoveredId === player.id);
+      drawPlayer(ctx, player, px, py, v, options.showNames, options.hoveredId === player.id, options.contrast);
     }
     ctx.save();
     ctx.globalAlpha = opacity;
@@ -689,7 +767,7 @@ export class MatchEngine {
     ctx.restore();
 
     if (this.mode !== 'pre' && this.track.length) {
-      drawPlaybackHud(ctx, this, v, px, py);
+      drawPlaybackHud(ctx, this, v, px, py, options.review);
     }
   }
 }
@@ -900,11 +978,12 @@ function drawPlayer(
   v: Viewport,
   showNames: boolean,
   hovered: boolean,
+  contrast = false,
 ) {
   const r = Math.max(7.5, Math.min(13, v.height * 0.019));
   const x = px(p.pos.x);
   const y = py(p.pos.y);
-  const color = p.teamId ? teamColor(p.teamId, p.side) : '#8a9a86';
+  const color = contrast ? (p.side==='home'?'#ffe035':'#1052bf') : p.teamId ? teamColor(p.teamId, p.side) : '#8a9a86';
   const textColor = readableOn(color);
 
   ctx.save();
@@ -1015,6 +1094,7 @@ function drawPlaybackHud(
   v: Viewport,
   px: (x: number) => number,
   py: (y: number) => number,
+  review = false,
 ) {
   const event = engine.activeEvent;
   if (!event) return;
@@ -1033,16 +1113,19 @@ function drawPlaybackHud(
     ctx.stroke();
     ctx.restore();
   }
-  const minute = engine.mode === 'live' ? engine.match?.status.displayClock : `${Math.floor(engine.sim / 60)}'`;
+  // The summary can advance for minutes while the pitch still shows an old play.
+  const live = !review && engine.mode === 'live';
+  const minute = live ? event.displayClock || `${Math.floor(event.totalClock / 60)}'` : `${Math.floor(engine.sim / 60)}'`;
+  const label = `${review ? '回看' : live ? '位置' : 'REPLAY'}  ${minute}`;
   ctx.save();
   ctx.font = '600 10px "Bahnschrift", "Arial Narrow", sans-serif';
   ctx.textAlign = 'left';
   ctx.fillStyle = 'rgba(8, 14, 10, .62)';
   ctx.beginPath();
-  ctx.roundRect(v.left + 10, v.top + 10, 72, 20, 4);
+  ctx.roundRect(v.left + 10, v.top + 10, Math.max(64, ctx.measureText(label).width + 14), 20, 4);
   ctx.fill();
   ctx.fillStyle = 'rgba(231, 244, 209, .8)';
-  ctx.fillText(`${engine.mode === 'live' ? 'LIVE' : 'REPLAY'}  ${minute || ''}`, v.left + 17, v.top + 24);
+  ctx.fillText(label, v.left + 17, v.top + 24);
   ctx.restore();
 }
 

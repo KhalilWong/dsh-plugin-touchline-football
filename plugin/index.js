@@ -21,6 +21,7 @@
  * @module dsh-plugin-touchline
  */
 import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getSource, listSources } from './host/sources/index.js';
@@ -56,7 +57,7 @@ function createCache() {
   const cache = new Map();
   const inflight = new Map();
   let active = true;
-  async function cached(key, ttl, loader) {
+  async function cached(key, ttl, loader, { fromStart = false } = {}) {
     const now = Date.now();
     const hit = cache.get(key);
     if (hit && hit.expires > now) {
@@ -66,9 +67,16 @@ function createCache() {
 
     const promise = (async () => {
       try {
-        const value = await loader();
+        const value = await loader(hit?.value);
         const fetchedAt = new Date().toISOString();
-        if (active) cache.set(key, { value, expires: Date.now() + ttl, fetchedAt });
+        // Charging fetch time against the match TTL prevents a slow response
+        // from consuming the next 5 s poll. Schedules still cache on completion.
+        const expires = (fromStart ? now : Date.now()) + ttl;
+        if (active) {
+          cache.delete(key);
+          cache.set(key, { value, expires, fetchedAt });
+          if (cache.size > 32) cache.delete(cache.keys().next().value);
+        }
         return { value, cached: false, stale: false, fetchedAt };
       } catch (error) {
         if (hit) {
@@ -88,7 +96,8 @@ function createCache() {
     inflight.set(key, promise);
     return promise;
   }
-  return { cached, dispose() { active = false; cache.clear(); inflight.clear(); } };
+  return { cached, peek: key => cache.get(key)?.value,
+    dispose() { active = false; cache.clear(); inflight.clear(); } };
 }
 
 function sendJson(res, status, body, cacheControl = 'no-store') {
@@ -124,13 +133,29 @@ function requestMatchId(req) {
 async function serveLive(req, res, source, cached) {
   const date = requestDate(req);
   try {
-    const result = await cached(`scoreboard:${date}`, SCOREBOARD_TTL_MS, () => source.getScoreboard(date));
-    const matches = (result.value?.matches ?? []).filter((match) => match?.status?.state === 'in');
+    // A live game may still be listed under yesterday's kickoff date.
+    const dates = [date];
+    if (new URL(req.url, 'http://localhost').searchParams.get('adjacent') === '1') {
+      const previous = new Date(Date.UTC(+date.slice(0,4), +date.slice(4,6)-1, +date.slice(6)-1));
+      dates.push(previous.toISOString().slice(0,10).replaceAll('-', ''));
+    }
+    const reads = await Promise.allSettled(dates.map(day =>
+      cached(`scoreboard:${day}`, SCOREBOARD_TTL_MS, () => source.getScoreboard(day))));
+    const results = reads.flatMap(r => r.status === 'fulfilled' ? [r.value] : []);
+    if (!results.length) throw new Error('schedule unavailable');
+    const result = results[0];
+    const unique = new Map();
+    for (const board of results.sort((a,b) => Number(a.stale)-Number(b.stale))) {
+      for (const match of board.value?.matches ?? []) {
+        if (match?.id && !unique.has(match.id)) unique.set(match.id,match);
+      }
+    }
+    const matches = [...unique.values()].filter(match => match.status?.state === 'in');
     sendJson(res, 200, {
       date,
       source: source.id,
       fetchedAt: result.fetchedAt,
-      stale: result.stale,
+      stale: results.length !== dates.length || results.some(r => r.stale),
       count: matches.length,
       matches,
       warning: result.warning,
@@ -168,22 +193,51 @@ async function serveScoreboard(req, res, source, cached) {
   }
 }
 
-async function serveMatch(req, res, source, cached) {
+// Retain just the current ordered list and its common prefix with the last
+// revision. A changed or deleted earlier action replaces the entire suffix.
+function playRevision(plays, previous) {
+  const revision = createHash('sha256').update(JSON.stringify(plays)).digest('hex');
+  if (previous?.revision === revision) return previous;
+  let keep = 0;
+  while (keep < plays.length && keep < (previous?.plays.length ?? 0) &&
+    JSON.stringify(plays[keep]) === JSON.stringify(previous.plays[keep])) keep++;
+  return { plays, revision, keep, base: previous?.revision };
+}
+
+async function serveMatch(req, res, source, cache) {
   const id = requestMatchId(req);
   if (!/^\d{5,12}$/.test(id)) {
     sendJson(res, 400, { error: 'invalid match id' });
     return;
   }
   try {
-    const result = await cached(`match:${id}`, MATCH_TTL_MS, () => source.getMatch(id));
-    const state = result.value?.status?.state;
+    const part = queryParam(req, 'part');
+    const split = source.getMatchSummary && source.getMatchPlays;
+    const summary = () => cache.cached(`score:${id}`, MATCH_TTL_MS,
+      () => source.getMatchSummary(id), { fromStart: true });
+    if (part === 'plays' && split) {
+      // Use the last validated league/team mapping even during a slow score refresh.
+      const match = cache.peek(`score:${id}`) ?? (await summary()).value;
+      const key = `plays:${id}:${match.league.slug}:${match.away.id}`;
+      const result = await cache.cached(key, MATCH_TTL_MS, async previous =>
+        playRevision(await source.getMatchPlays(match), previous), { fromStart: true });
+      const { plays, revision, base, keep } = result.value;
+      const since = queryParam(req, 'since');
+      const offset = since === revision ? plays.length : since && since === base ? keep : 0;
+      return sendJson(res, 200, {
+        id, revision, base: offset ? since : null, offset, count: plays.length,
+        plays: plays.slice(offset), fetchedAt: result.fetchedAt, stale: result.stale,
+      });
+    }
+    const result = part === 'score' && split ? await summary() :
+      await cache.cached(`match:${id}`, MATCH_TTL_MS, () => source.getMatch(id), { fromStart: true });
     sendJson(res, 200, {
       ...result.value,
       providerId: source.id,
       cached: result.cached,
       stale: result.stale,
       fetchedAt: result.fetchedAt,
-      cacheTtl: state === 'in' ? 4 : 45,
+      cacheTtl: MATCH_TTL_MS / 1000,
       warning: result.warning,
     });
   } catch (error) {
@@ -341,7 +395,7 @@ export function apply(ctx, config = {}) {
     { kind: 'exact', path: `${API_PREFIX}/sources`, handler: (req, res) => sendJson(res, 200, { sources: listSources() }) },
     { kind: 'exact', path: `${API_PREFIX}/live`, handler: (req, res) => serveLive(req, res, source, requestCache.cached) },
     { kind: 'exact', path: `${API_PREFIX}/scoreboard`, handler: (req, res) => serveScoreboard(req, res, source, requestCache.cached) },
-    { kind: 'exact', path: `${API_PREFIX}/match`, handler: (req, res) => serveMatch(req, res, source, requestCache.cached) },
+    { kind: 'exact', path: `${API_PREFIX}/match`, handler: (req, res) => serveMatch(req, res, source, requestCache) },
     { kind: 'exact', path: `${API_PREFIX}/replays`, handler: async (req, res) => sendJson(res, 200, await listReplays()) },
     { kind: 'exact', path: `${API_PREFIX}/replay`, handler: (req, res) => serveReplay(req, res, replayDir) },
   ];

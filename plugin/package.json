@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-touchline",
-  "version": "1.0.0",
+  "version": "1.5.0",
   "type": "module",
   "description": "Touchline Football: floating football scores, event-based pitch visualization and local tracking replay for DSH. No bundled match data.",
   "license": "MIT",

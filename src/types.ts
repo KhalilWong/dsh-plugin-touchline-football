@@ -73,6 +73,9 @@ export interface Lineup {
   teamId: string;
   formation: string;
   starters: Player[];
+  onField?: Player[];
+  dismissedCount?: number;
+  lineupPending?: boolean;
   benchCount: number;
   available: boolean;
   synthetic?: boolean;
@@ -88,6 +91,7 @@ export interface Stat {
 }
 
 export interface Play {
+  playerId?: string;
   id: string;
   order: number;
   type: string;
@@ -127,6 +131,10 @@ export interface Play {
 }
 
 export interface TimelineEvent {
+  dismissedId?: string;
+  incomingId?: string;
+  outgoingId?: string;
+  outgoingName?: string;
   id: string;
   type: string;
   typeText: string;
@@ -193,6 +201,8 @@ export interface MatchResponse {
   latestPlayClock: number | null;
   latestPlay: Play | null;
   playsError: string | null;
+  splitPlays?: boolean;
+  playsFetchedAt?: string;
   source: {
     provider: string;
     summaryUrl: string;
@@ -224,6 +234,7 @@ export interface EnginePlayer {
   base: Vec;
   pos: Vec;
   target: Vec;
+  velocity?: Vec;
   active: boolean;
   hasBall: boolean;
 }

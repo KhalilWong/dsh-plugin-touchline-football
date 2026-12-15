@@ -1,6 +1,6 @@
 {
   "name": "touchline",
-  "version": "1.0.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -27,6 +27,9 @@
     "check:plugin": "node scripts/check-plugin.mjs",
     "check:replay": "node scripts/check-replay.mjs",
     "check:live": "node scripts/check-live.mjs",
+    "check:motion": "node scripts/check-motion.mjs",
+    "check:controls": "node scripts/check-controls.mjs",
+    "check:review": "node scripts/check-review.mjs",
     "release:prepare": "npm run plugin:pack && node scripts/prepare-release.mjs"
   },
   "dependencies": {

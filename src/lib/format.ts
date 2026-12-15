@@ -103,18 +103,20 @@ export function statLabel(key: string, fallback = '') {
   return labels[key] || fallback;
 }
 
-export function eventVerb(type: string, typeText: string) {
-  const t = `${type} ${typeText}`.toLowerCase();
-  if (t.includes('goal')) return '进球';
-  if (t.includes('yellow')) return '黄牌';
-  if (t.includes('red')) return '红牌';
-  if (t.includes('sub')) return '换人';
-  if (t.includes('corner')) return '角球';
-  if (t.includes('shot') || t.includes('attempt') || t.includes('save')) return '攻门';
-  if (t.includes('offside')) return '越位';
-  if (t.includes('foul')) return '犯规';
-  if (t.includes('half') || t.includes('kickoff')) return '节拍';
-  return typeText || '事件';
+export function eventVerb(event: import('../types').TimelineEvent) {
+  if (event.goal) return '进球';
+  if (event.red) return '红牌';
+  if (event.yellow) return '黄牌';
+  if (event.sub) return '换人';
+  if (event.corner) return '角球';
+  if (event.type === 'goal-kick') return '球门球';
+  if (event.type === 'assists-shot') return '创造机会';
+  if (event.shot) return event.penalty ? '点球未进' : '攻门';
+  if (event.save) return '扑救';
+  if (event.offside) return '越位';
+  if (event.foul) return '犯规';
+  if (/half|kickoff/.test(event.type)) return '节拍';
+  return event.typeText || '事件';
 }
 
 export function modeLabel(mode: 'live' | 'replay' | 'pre') {
