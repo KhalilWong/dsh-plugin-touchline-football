@@ -31,6 +31,10 @@ const browser=await chromium.launch({executablePath:process.env.EDGE_PATH||'C:/P
 try {
   mkdirSync('tmp',{recursive:true});
   const page=await browser.newPage({viewport:{width:1220,height:850},timezoneId:'UTC'});
+  // Both UTC and Shanghai must start on the same calendar day. Keep the
+  // animation clock running so the speed checks below still measure real time.
+  const today='2026-12-15';
+  await page.clock.setFixedTime(new Date(today+'T08:00:00Z'));
   page.setDefaultTimeout(7000);
   const errors=[],requests=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -48,7 +52,6 @@ try {
   await page.goto('http://controls.test/');
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   const fixture=await page.evaluate(()=>window.fixture);
-  const today=new Date().toISOString().slice(0,10);
   games=['Arsenal','Barcelona','Manchester City'].map((name,i)=>({...fixture,id:String(900000+i),
     date:today+(i===1?'T19:30:00Z':'T07:30:00Z'),leagueName:i===1?'La Liga':'Premier League',
     home:{...fixture.home,name,shortName:name,abbr:['ARS','BAR','MCI'][i],score:i},
@@ -59,6 +62,19 @@ try {
   const label=name=>page.getByLabel(name,{exact:true});
   const inspect=()=>page.evaluate(()=>window.inspect());
   const rows=menu.getByRole('menuitemradio');
+  // A tab switch can briefly filter the previous board before the effect
+  // clears it. Wait for a new request and the completed render, even when
+  // yesterday's response already contained a matching team.
+  const selectDay=async(name,date)=>{
+    const loaded=page.waitForResponse(r=>r.url().endsWith('/scoreboard?date='+date) && r.ok());
+    await button(name).click();
+    await loaded;
+    await page.waitForFunction(()=> {
+      const menu=document.querySelector('.tl-menu');
+      return menu?.querySelector('[role="menuitemradio"]') && !menu.textContent.includes('读取赛程中');
+    });
+    assert.equal(await menu.getByText(/部分赛程未更新/).count(),0);
+  };
   // A draft in DSH 0.3 has a composer but no session slot. Simulate its
   // appearance and transition to the regular dock without reading any text.
   await page.locator('.tl-pill').waitFor();
@@ -78,8 +94,7 @@ try {
   assert.equal(await page.locator('.tl-pill').count(),1);
   await page.evaluate(()=>document.querySelector('[data-composer-dock]').remove());
   await open();
-  await button('今天').click();
-  await rows.first().waitFor();
+  await selectDay('今天','20261215');
   assert.equal(await rows.count(),3);
   await label('联赛筛选').selectOption('Premier League');
   assert.equal(await rows.count(),2);
@@ -87,18 +102,15 @@ try {
   assert.equal(await rows.count(),1);
   await menu.getByRole('button',{name:/收藏 曼城/}).click();
   await label('搜索球队或联赛').fill('');
-  await button('收藏').click();
-  await rows.first().waitFor();
+  await selectDay('收藏','20261215');
   assert.equal(await rows.count(),1);
   await rows.first().click();
   await panel.getByText('MCI',{exact:true}).waitFor();
   await open();
-  await button('最近').click();
-  await rows.first().waitFor();
+  await selectDay('最近','20261215');
   assert.match(await rows.first().innerText(),/曼城/);
   await label('开球时区').selectOption('Asia/Shanghai');
-  await button('明天').click();
-  await rows.first().waitFor();
+  await selectDay('明天','20261216');
   assert.equal(await rows.count(),1);
   assert.match(await rows.first().innerText(),/巴塞罗那/);
   await rows.first().click();
@@ -110,8 +122,7 @@ try {
   await page.mouse.up();
   await page.waitForFunction(()=>document.querySelector('.tl-window').style.left==='8px');
   await open();
-  await button('今天').click();
-  await rows.first().waitFor();
+  await selectDay('今天','20261215');
   assert.equal(await rows.count(),2);
   await menu.screenshot({path:'tmp/controls-chooser.png'});
   await menu.locator('summary').click();
